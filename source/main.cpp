@@ -1,7 +1,10 @@
+#include "gpu.hpp"
+
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_video.h>
+#include <vulkan/vulkan.hpp>
 
 #include <cstdlib>
 #include <exception>
@@ -27,6 +30,11 @@ int main()
     {
       throw std::runtime_error(std::string("SDL create window failed: ") + SDL_GetError());
     }
+
+    const Gpu gpu;
+
+    const auto physicalDeviceProperties = gpu.getPhysicalDevice().getProperties();
+    std::cout << "Selected physical device: " << physicalDeviceProperties.deviceName.data() << '\n';
 
     bool isRunning = true;
     while (isRunning)

@@ -5,6 +5,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin)
 
+find_package(Vulkan REQUIRED)
+
 include(FetchContent)
 
 FetchContent_Declare(
@@ -22,10 +24,18 @@ target_link_libraries(
   vulkan_3d_radiance_cascades
   PRIVATE
     SDL3::SDL3
+    Vulkan::Vulkan
 )
 
 target_sources(
   vulkan_3d_radiance_cascades
   PRIVATE
+    "source/gpu.cpp"
     "source/main.cpp"
+)
+
+target_compile_definitions(
+  vulkan_3d_radiance_cascades
+  PRIVATE
+    VULKAN_HPP_NO_STRUCT_CONSTRUCTORS
 )

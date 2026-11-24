@@ -1,9 +1,15 @@
 #include "gpu.hpp"
 
+#include <SDL3/SDL_error.h>
+#include <SDL3/SDL_video.h>
+#include <SDL3/SDL_vulkan.h>
 #include <vulkan/vulkan.hpp>
+#include <vulkan/vulkan_core.h>
 #include <vulkan/vulkan_raii.hpp>
 
+#include <cstdint>
 #include <stdexcept>
+#include <string>
 
 static vk::raii::Instance createInstance(const vk::raii::Context &context)
 {
@@ -11,8 +17,17 @@ static vk::raii::Instance createInstance(const vk::raii::Context &context)
       .apiVersion = vk::ApiVersion13,
   };
 
+  uint32_t                 extensionCount = 0;
+  const char *const *const extensions     = SDL_Vulkan_GetInstanceExtensions(&extensionCount);
+  if (!extensions)
+  {
+    throw std::runtime_error(std::string("SDL get instance extensions failed: ") + SDL_GetError());
+  }
+
   const vk::InstanceCreateInfo instanceCreateInfo{
-      .pApplicationInfo = &applicationInfo,
+      .pApplicationInfo        = &applicationInfo,
+      .enabledExtensionCount   = extensionCount,
+      .ppEnabledExtensionNames = extensions,
   };
 
   return context.createInstance(instanceCreateInfo);
@@ -34,10 +49,72 @@ static vk::raii::PhysicalDevice selectPhysicalDevice(const vk::raii::Instance &i
   throw std::runtime_error("No discrete GPU supports Vulkan 1.3");
 }
 
-Gpu::Gpu()
+static vk::raii::SurfaceKHR createSurface(const vk::raii::Instance &instance, SDL_Window *const window)
+{
+  VkSurfaceKHR surface;
+  if (!SDL_Vulkan_CreateSurface(window, *instance, nullptr, &surface))
+  {
+    throw std::runtime_error(std::string("SDL create surface failed: ") + SDL_GetError());
+  }
+
+  return vk::raii::SurfaceKHR(instance, surface);
+}
+
+static uint32_t findGraphicsQueueIndex(const vk::PhysicalDevice physicalDevice, const vk::SurfaceKHR surface)
+{
+  const auto queueFamilyProperties = physicalDevice.getQueueFamilyProperties();
+  for (uint32_t i = 0; i < queueFamilyProperties.size(); ++i)
+  {
+    if ((queueFamilyProperties[i].queueFlags & vk::QueueFlagBits::eGraphics) && physicalDevice.getSurfaceSupportKHR(i, surface))
+    {
+      return i;
+    }
+  }
+
+  throw std::runtime_error("Failed to find graphics queue with present support");
+}
+
+static vk::raii::Device createDevice(const vk::raii::PhysicalDevice &physicalDevice, const uint32_t graphicsQueueIndex)
+{
+  const float                     queuePriority = 1.0f;
+  const vk::DeviceQueueCreateInfo deviceQueueCreateInfo{
+      .queueFamilyIndex = graphicsQueueIndex,
+      .queueCount       = 1,
+      .pQueuePriorities = &queuePriority,
+  };
+
+  const vk::PhysicalDeviceVulkan13Features vulkan13Features{
+      .synchronization2 = true,
+      .dynamicRendering = true,
+  };
+
+  const vk::DeviceCreateInfo deviceCreateInfo{
+      .pNext                   = &vulkan13Features,
+      .queueCreateInfoCount    = 1,
+      .pQueueCreateInfos       = &deviceQueueCreateInfo,
+      .enabledExtensionCount   = 1,
+      .ppEnabledExtensionNames = &vk::KHRSwapchainExtensionName,
+  };
+
+  return physicalDevice.createDevice(deviceCreateInfo);
+}
+
+Gpu::Gpu(SDL_Window *const window)
     : instance_(createInstance(context_)),
-      physicalDevice_(selectPhysicalDevice(instance_))
+      physicalDevice_(selectPhysicalDevice(instance_)),
+      surface_(createSurface(instance_, window)),
+      graphicsQueueIndex_(findGraphicsQueueIndex(*physicalDevice_, *surface_)),
+      device_(createDevice(physicalDevice_, graphicsQueueIndex_)),
+      graphicsQueue_(device_.getQueue(graphicsQueueIndex_, 0))
 {
 }
 
 vk::PhysicalDevice Gpu::getPhysicalDevice() const { return *physicalDevice_; }
+
+vk::SurfaceKHR Gpu::getSurface() const { return *surface_; }
+
+uint32_t Gpu::getGraphicsQueueIndex() const { return graphicsQueueIndex_; }
+
+const vk::raii::Device &Gpu::getDevice() const { return device_; }
+
+vk::Queue Gpu::getGraphicsQueue() const { return *graphicsQueue_; }

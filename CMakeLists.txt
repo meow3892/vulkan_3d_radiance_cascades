@@ -32,10 +32,12 @@ target_sources(
   PRIVATE
     "source/gpu.cpp"
     "source/main.cpp"
+    "source/renderer.cpp"
 )
 
 target_compile_definitions(
   vulkan_3d_radiance_cascades
   PRIVATE
+    VULKAN_HPP_HANDLE_ERROR_OUT_OF_DATE_AS_SUCCESS
     VULKAN_HPP_NO_STRUCT_CONSTRUCTORS
 )

@@ -1,0 +1,8 @@
+Checks:
+  -*,
+  readability-identifier-naming,
+
+CheckOptions:
+  readability-identifier-naming.PrivateMemberSuffix: _
+  readability-identifier-naming.PrivateMemberCase: camelBack
+  readability-identifier-naming.PublicMemberCase: camelBack

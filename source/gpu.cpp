@@ -9,6 +9,7 @@
 #include <vulkan/vulkan_core.h>
 #include <vulkan/vulkan_raii.hpp>
 
+#include <array>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -95,12 +96,14 @@ static vk::raii::Device createDevice(const vk::raii::PhysicalDevice &physicalDev
       .dynamicRendering = true,
   };
 
+  const std::array<const char *, 2> extensions{vk::KHRSwapchainExtensionName, vk::KHRSwapchainMutableFormatExtensionName};
+
   const vk::DeviceCreateInfo deviceCreateInfo{
       .pNext                   = &vulkan13Features,
       .queueCreateInfoCount    = 1,
       .pQueueCreateInfos       = &deviceQueueCreateInfo,
-      .enabledExtensionCount   = 1,
-      .ppEnabledExtensionNames = &vk::KHRSwapchainExtensionName,
+      .enabledExtensionCount   = static_cast<uint32_t>(extensions.size()),
+      .ppEnabledExtensionNames = extensions.data(),
   };
 
   return physicalDevice.createDevice(deviceCreateInfo);
@@ -126,6 +129,8 @@ Gpu::Gpu(SDL_Window *const window)
       allocator_(createAllocator(instance_, *physicalDevice_, device_))
 {
 }
+
+vk::Instance Gpu::getInstance() const { return *instance_; }
 
 vk::PhysicalDevice Gpu::getPhysicalDevice() const { return *physicalDevice_; }
 

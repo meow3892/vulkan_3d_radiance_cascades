@@ -15,6 +15,8 @@
 #include <glm/ext/quaternion_common.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <imgui.h>
+#include <imgui_impl_vulkan.h>
 #include <vk_mem_alloc_enums.hpp>
 #include <vk_mem_alloc_raii.hpp>
 #include <vk_mem_alloc_structs.hpp>
@@ -523,15 +525,9 @@ Renderer::Renderer(SDL_Window *const window, const Gpu &gpu, const AssetManager 
 
 Renderer::~Renderer() { gpu_.getDevice().waitIdle(); }
 
-void Renderer::setCamera(const Camera &camera) { camera_ = camera; }
-
-void Renderer::setGBufferDebugViewEnabled(const bool isGBufferDebugViewEnabled) { isGBufferDebugViewEnabled_ = isGBufferDebugViewEnabled; }
-
-void Renderer::setGBufferDebugView(const Shader::GBufferDebugView gBufferDebugView) { gBufferDebugView_ = gBufferDebugView; }
-
 void Renderer::onResize() { isSwapchainOutdated_ = true; }
 
-void Renderer::draw()
+void Renderer::draw(const DrawInfo &drawInfo)
 {
   const vk::Device device = *gpu_.getDevice();
 
@@ -558,16 +554,16 @@ void Renderer::draw()
   commandPool_.reset();
 
   const float aspectRatio      = static_cast<float>(swapchainExtent_.width) / static_cast<float>(swapchainExtent_.height);
-  glm::mat4   projectionMatrix = glm::perspectiveRH_ZO(camera_.fov, aspectRatio, camera_.near, camera_.far);
+  glm::mat4   projectionMatrix = glm::perspectiveRH_ZO(drawInfo.camera.fov, aspectRatio, drawInfo.camera.near, drawInfo.camera.far);
   // Vulkan is y down glm is y up, flipping also keeps counterclockwise winding
   projectionMatrix[1][1] *= -1.0f;
 
-  const glm::mat4 viewMatrix = glm::mat4_cast(glm::conjugate(camera_.rotation)) * glm::translate(glm::mat4(1.0f), -camera_.position);
+  const glm::mat4 viewMatrix = glm::mat4_cast(glm::conjugate(drawInfo.camera.rotation)) * glm::translate(glm::mat4(1.0f), -drawInfo.camera.position);
 
   const Shader::Camera shaderCamera{
       .viewProjectionMatrix = projectionMatrix * viewMatrix,
-      .near                 = camera_.near,
-      .far                  = camera_.far,
+      .near                 = drawInfo.camera.near,
+      .far                  = drawInfo.camera.far,
   };
   cameraBuffer_.getAllocation().copyFromMemory(&shaderCamera, 0, sizeof(Shader::Camera));
 
@@ -757,30 +753,64 @@ void Renderer::draw()
   };
   commandBuffer_.pipelineBarrier2(renderTargetReadDependencyInfo);
 
-  const vk::RenderingAttachmentInfo swapchainAttachment{
-      .imageView   = *swapchainImageViews_[imageIndex],
+  const vk::RenderingAttachmentInfo swapchainSrgbAttachment{
+      .imageView   = *swapchainSrgbImageViews_[imageIndex],
       .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
       .loadOp      = vk::AttachmentLoadOp::eDontCare,
       .storeOp     = vk::AttachmentStoreOp::eStore,
   };
-  const vk::RenderingInfo swapchainRenderingInfo{
+  const vk::RenderingInfo swapchainSrgbRenderingInfo{
       .renderArea           = vk::Rect2D{.extent = swapchainExtent_},
       .layerCount           = 1,
       .colorAttachmentCount = 1,
-      .pColorAttachments    = &swapchainAttachment,
+      .pColorAttachments    = &swapchainSrgbAttachment,
   };
-  commandBuffer_.beginRendering(swapchainRenderingInfo);
+  commandBuffer_.beginRendering(swapchainSrgbRenderingInfo);
 
-  if (isGBufferDebugViewEnabled_)
+  if (drawInfo.isGBufferDebugViewEnabled)
   {
     commandBuffer_.bindPipeline(vk::PipelineBindPoint::eGraphics, *gBufferDebugPipeline_);
-    commandBuffer_.pushConstants<Shader::GBufferDebugView>(*pipelineLayout_, vk::ShaderStageFlagBits::eFragment, 0, gBufferDebugView_);
+    commandBuffer_.pushConstants<Shader::GBufferDebugView>(*pipelineLayout_, vk::ShaderStageFlagBits::eFragment, 0, drawInfo.gBufferDebugView);
   }
   else
   {
     commandBuffer_.bindPipeline(vk::PipelineBindPoint::eGraphics, *tonemappingPipeline_);
   }
   commandBuffer_.draw(3, 1, 0, 0);
+
+  commandBuffer_.endRendering();
+
+  const vk::ImageMemoryBarrier2 swapchainImGuiBarrier{
+      .srcStageMask     = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+      .srcAccessMask    = vk::AccessFlagBits2::eColorAttachmentWrite,
+      .dstStageMask     = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+      .dstAccessMask    = vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite,
+      .oldLayout        = vk::ImageLayout::eColorAttachmentOptimal,
+      .newLayout        = vk::ImageLayout::eColorAttachmentOptimal,
+      .image            = swapchainImage,
+      .subresourceRange = colorSubresourceRange,
+  };
+  const vk::DependencyInfo swapchainImGuiDependencyInfo{
+      .imageMemoryBarrierCount = 1,
+      .pImageMemoryBarriers    = &swapchainImGuiBarrier,
+  };
+  commandBuffer_.pipelineBarrier2(swapchainImGuiDependencyInfo);
+
+  const vk::RenderingAttachmentInfo swapchainUnormAttachment{
+      .imageView   = *swapchainUnormImageViews_[imageIndex],
+      .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+      .loadOp      = vk::AttachmentLoadOp::eLoad,
+      .storeOp     = vk::AttachmentStoreOp::eStore,
+  };
+  const vk::RenderingInfo swapchainUnormRenderingInfo{
+      .renderArea           = vk::Rect2D{.extent = swapchainExtent_},
+      .layerCount           = 1,
+      .colorAttachmentCount = 1,
+      .pColorAttachments    = &swapchainUnormAttachment,
+  };
+  commandBuffer_.beginRendering(swapchainUnormRenderingInfo);
+
+  ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), *commandBuffer_);
 
   commandBuffer_.endRendering();
 
@@ -867,7 +897,16 @@ void Renderer::recreateSwapchain()
     };
   }
 
+  const std::array<vk::Format, 2> viewFormats{SWAPCHAIN_SURFACE_FORMAT.format, SWAPCHAIN_UNORM_FORMAT};
+
+  const vk::ImageFormatListCreateInfo imageFormatListCreateInfo{
+      .viewFormatCount = static_cast<uint32_t>(viewFormats.size()),
+      .pViewFormats    = viewFormats.data(),
+  };
+
   const vk::SwapchainCreateInfoKHR swapchainCreateInfo{
+      .pNext            = &imageFormatListCreateInfo,
+      .flags            = vk::SwapchainCreateFlagBitsKHR::eMutableFormat,
       .surface          = gpu_.getSurface(),
       .minImageCount    = std::clamp(SWAPCHAIN_IMAGE_COUNT, surfaceCapabilities.minImageCount, maxImageCount),
       .imageFormat      = SWAPCHAIN_SURFACE_FORMAT.format,
@@ -882,7 +921,8 @@ void Renderer::recreateSwapchain()
       .oldSwapchain     = *swapchain_,
   };
 
-  swapchainImageViews_.clear();
+  swapchainSrgbImageViews_.clear();
+  swapchainUnormImageViews_.clear();
   presentSemaphores_.clear();
   swapchain_       = device.createSwapchainKHR(swapchainCreateInfo);
   swapchainImages_ = swapchain_.getImages();
@@ -894,13 +934,20 @@ void Renderer::recreateSwapchain()
   };
   for (const vk::Image image : swapchainImages_)
   {
-    const vk::ImageViewCreateInfo imageViewCreateInfo{
+    const vk::ImageViewCreateInfo srgbImageViewCreateInfo{
         .image            = image,
         .viewType         = vk::ImageViewType::e2D,
         .format           = SWAPCHAIN_SURFACE_FORMAT.format,
         .subresourceRange = subresourceRange,
     };
-    swapchainImageViews_.emplace_back(device, imageViewCreateInfo);
+    const vk::ImageViewCreateInfo unormImageViewCreateInfo{
+        .image            = image,
+        .viewType         = vk::ImageViewType::e2D,
+        .format           = SWAPCHAIN_UNORM_FORMAT,
+        .subresourceRange = subresourceRange,
+    };
+    swapchainSrgbImageViews_.emplace_back(device, srgbImageViewCreateInfo);
+    swapchainUnormImageViews_.emplace_back(device, unormImageViewCreateInfo);
     presentSemaphores_.emplace_back(device, vk::SemaphoreCreateInfo{});
   }
 

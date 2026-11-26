@@ -1,5 +1,6 @@
 #include "asset_manager.hpp"
 #include "gpu.hpp"
+#include "imgui_backend.hpp"
 #include "renderer.hpp"
 #include "shader_shared.h"
 
@@ -12,8 +13,12 @@
 #include <glm/ext/quaternion_float.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <glm/trigonometric.hpp>
+#include <imgui.h>
+#include <imgui_impl_sdl3.h>
+#include <imgui_impl_vulkan.h>
 #include <vulkan/vulkan.hpp>
 
+#include <array>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -55,14 +60,23 @@ int main()
     AssetManager assetManager(gpu);
     assetManager.uploadGltf(assetDirectory / "Cornell Box" / "Cornell Box.gltf");
 
+    // Declared before renderer so renderer destructor waits idle before ImGui_ImplVulkan_Shutdown destroys objects used by the last frame
+    const ImGuiBackend imGuiBackend(window.get(), gpu, Renderer::SWAPCHAIN_UNORM_FORMAT);
+
     Renderer renderer(window.get(), gpu, assetManager);
-    renderer.setCamera(Camera{
-        .position = glm::vec3(0.0f, 0.0f, 8.0f),
-        .rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
-        .fov      = glm::radians(60.0f),
-        .near     = 0.1f,
-        .far      = 30.0f,
-    });
+
+    DrawInfo drawInfo{
+        .camera =
+            Camera{
+                .position = glm::vec3(0.0f, 0.0f, 8.0f),
+                .rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+                .fov      = glm::radians(60.0f),
+                .near     = 0.1f,
+                .far      = 30.0f,
+            },
+        .isGBufferDebugViewEnabled = false,
+        .gBufferDebugView          = Shader::GBufferDebugView::Albedo,
+    };
 
     bool isRunning = true;
     while (isRunning)
@@ -70,6 +84,8 @@ int main()
       SDL_Event event;
       while (SDL_PollEvent(&event))
       {
+        ImGui_ImplSDL3_ProcessEvent(&event);
+
         if (event.type == SDL_EVENT_QUIT)
         {
           isRunning = false;
@@ -78,24 +94,24 @@ int main()
         {
           renderer.onResize();
         }
-        else if (event.type == SDL_EVENT_KEY_DOWN)
+        else if (event.type == SDL_EVENT_KEY_DOWN && !ImGui::GetIO().WantCaptureKeyboard)
         {
           switch (event.key.key)
           {
           case SDLK_1:
-            renderer.setGBufferDebugViewEnabled(false);
+            drawInfo.isGBufferDebugViewEnabled = false;
             break;
           case SDLK_2:
-            renderer.setGBufferDebugViewEnabled(true);
-            renderer.setGBufferDebugView(Shader::GBufferDebugView::Albedo);
+            drawInfo.isGBufferDebugViewEnabled = true;
+            drawInfo.gBufferDebugView          = Shader::GBufferDebugView::Albedo;
             break;
           case SDLK_3:
-            renderer.setGBufferDebugViewEnabled(true);
-            renderer.setGBufferDebugView(Shader::GBufferDebugView::Normal);
+            drawInfo.isGBufferDebugViewEnabled = true;
+            drawInfo.gBufferDebugView          = Shader::GBufferDebugView::Normal;
             break;
           case SDLK_4:
-            renderer.setGBufferDebugViewEnabled(true);
-            renderer.setGBufferDebugView(Shader::GBufferDebugView::Depth);
+            drawInfo.isGBufferDebugViewEnabled = true;
+            drawInfo.gBufferDebugView          = Shader::GBufferDebugView::Depth;
             break;
           }
         }
@@ -116,7 +132,27 @@ int main()
         continue;
       }
 
-      renderer.draw();
+      ImGui_ImplVulkan_NewFrame();
+      ImGui_ImplSDL3_NewFrame();
+      ImGui::NewFrame();
+
+      ImGui::Begin("Debug");
+      ImGui::Checkbox("Enable G-Buffer Debug View", &drawInfo.isGBufferDebugViewEnabled);
+      if (drawInfo.isGBufferDebugViewEnabled)
+      {
+        constexpr std::array gBufferDebugViewNames{"Albedo", "Normal", "Depth"};
+
+        int gBufferDebugViewIndex = static_cast<int>(drawInfo.gBufferDebugView);
+        if (ImGui::Combo("G-Buffer Debug View", &gBufferDebugViewIndex, gBufferDebugViewNames.data(), static_cast<int>(gBufferDebugViewNames.size())))
+        {
+          drawInfo.gBufferDebugView = static_cast<Shader::GBufferDebugView>(gBufferDebugViewIndex);
+        }
+      }
+      ImGui::End();
+
+      ImGui::Render();
+
+      renderer.draw(drawInfo);
     }
   }
   catch (const std::exception &exception)

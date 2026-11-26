@@ -22,18 +22,24 @@ struct Camera
   float     far;
 };
 
+struct DrawInfo
+{
+  Camera                   camera;
+  bool                     isGBufferDebugViewEnabled;
+  Shader::GBufferDebugView gBufferDebugView;
+};
+
 class Renderer
 {
 public:
+  // ImGui colors are already sRGB encoded and sRGB swapchain view would encode them again, so we add UNORM swapchain view
+  static constexpr vk::Format SWAPCHAIN_UNORM_FORMAT = vk::Format::eB8G8R8A8Unorm;
+
   Renderer(SDL_Window *const window, const Gpu &gpu, const AssetManager &assetManager);
   ~Renderer();
 
-  void setCamera(const Camera &camera);
-  void setGBufferDebugViewEnabled(const bool isGBufferDebugViewEnabled);
-  void setGBufferDebugView(const Shader::GBufferDebugView gBufferDebugView);
-
   void onResize();
-  void draw();
+  void draw(const DrawInfo &drawInfo);
 
 private:
   SDL_Window *const   window_;
@@ -59,7 +65,8 @@ private:
   vk::raii::SwapchainKHR           swapchain_{nullptr};
   vk::Extent2D                     swapchainExtent_;
   std::vector<vk::Image>           swapchainImages_;
-  std::vector<vk::raii::ImageView> swapchainImageViews_;
+  std::vector<vk::raii::ImageView> swapchainSrgbImageViews_;
+  std::vector<vk::raii::ImageView> swapchainUnormImageViews_;
   std::vector<vk::raii::Semaphore> presentSemaphores_;
   bool                             isSwapchainOutdated_{false};
 
@@ -71,10 +78,6 @@ private:
   vk::raii::ImageView gBufferDepthImageView_{nullptr};
   vma::raii::Image    hdrTargetImage_{nullptr};
   vk::raii::ImageView hdrTargetImageView_{nullptr};
-
-  Camera                   camera_{};
-  bool                     isGBufferDebugViewEnabled_{false};
-  Shader::GBufferDebugView gBufferDebugView_{Shader::GBufferDebugView::Albedo};
 
   void recreateSwapchain();
   void recreateRenderTargets();

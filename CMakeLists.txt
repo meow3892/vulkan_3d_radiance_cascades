@@ -25,6 +25,13 @@ FetchContent_Declare(
 set(GLM_BUILD_LIBRARY OFF)
 
 FetchContent_Declare(
+  imgui
+  URL      https://github.com/ocornut/imgui/archive/refs/tags/v1.93.0.tar.gz
+  URL_HASH SHA256=f7bf6bc76e5d79d40d751096663e6c5d18daf08129dd52e7f7b09e4251c8eeee
+  EXCLUDE_FROM_ALL
+)
+
+FetchContent_Declare(
   SDL3
   URL      https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz
   URL_HASH SHA256=f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f
@@ -41,8 +48,37 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(
   fastgltf
   glm
+  imgui
   SDL3
   VulkanMemoryAllocator-Hpp
+)
+
+add_library(imgui STATIC)
+add_library(imgui::imgui ALIAS imgui)
+
+target_sources(
+  imgui
+  PRIVATE
+    "${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp"
+    "${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp"
+    "${imgui_SOURCE_DIR}/imgui.cpp"
+    "${imgui_SOURCE_DIR}/imgui_draw.cpp"
+    "${imgui_SOURCE_DIR}/imgui_tables.cpp"
+    "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
+)
+
+target_include_directories(
+  imgui
+  PUBLIC
+    "${imgui_SOURCE_DIR}"
+    "${imgui_SOURCE_DIR}/backends"
+)
+
+target_link_libraries(
+  imgui
+  PUBLIC
+    SDL3::SDL3
+    Vulkan::Vulkan
 )
 
 add_executable(vulkan_3d_radiance_cascades)
@@ -52,6 +88,7 @@ target_link_libraries(
   PRIVATE
     fastgltf::fastgltf
     glm::glm
+    imgui::imgui
     SDL3::SDL3
     Vulkan::Vulkan
     VulkanMemoryAllocator-Hpp::VulkanMemoryAllocator-Hpp
@@ -68,6 +105,7 @@ target_sources(
   PRIVATE
     "source/asset_manager.cpp"
     "source/gpu.cpp"
+    "source/imgui_backend.cpp"
     "source/main.cpp"
     "source/renderer.cpp"
     "source/vma.cpp"

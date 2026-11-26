@@ -12,6 +12,7 @@ class Gpu
 public:
   explicit Gpu(SDL_Window *const window);
 
+  vk::Instance                getInstance() const;
   vk::PhysicalDevice          getPhysicalDevice() const;
   vk::SurfaceKHR              getSurface() const;
   uint32_t                    getGraphicsQueueIndex() const;

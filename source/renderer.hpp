@@ -1,37 +1,81 @@
 #pragma once
 
+#include "asset_manager.hpp"
 #include "gpu.hpp"
+#include "shader_shared.h"
 
 #include <SDL3/SDL_video.h>
+#include <glm/ext/quaternion_float.hpp>
+#include <glm/ext/vector_float3.hpp>
+#include <vk_mem_alloc_raii.hpp>
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_raii.hpp>
 
 #include <vector>
 
+struct Camera
+{
+  glm::vec3 position;
+  glm::quat rotation;
+  float     fov;
+  float     near;
+  float     far;
+};
+
 class Renderer
 {
 public:
-  Renderer(SDL_Window *const window, const Gpu &gpu);
+  Renderer(SDL_Window *const window, const Gpu &gpu, const AssetManager &assetManager);
   ~Renderer();
+
+  void setCamera(const Camera &camera);
+  void setGBufferDebugViewEnabled(const bool isGBufferDebugViewEnabled);
+  void setGBufferDebugView(const Shader::GBufferDebugView gBufferDebugView);
 
   void onResize();
   void draw();
 
 private:
-  SDL_Window *const window_;
-  const Gpu        &gpu_;
+  SDL_Window *const   window_;
+  const Gpu          &gpu_;
+  const AssetManager &assetManager_;
 
   const vk::raii::CommandPool   commandPool_;
   const vk::raii::CommandBuffer commandBuffer_;
   const vk::raii::Fence         fence_;
   const vk::raii::Semaphore     acquireSemaphore_;
 
+  const vk::raii::DescriptorSetLayout descriptorSetLayout_;
+  const vk::raii::DescriptorPool      descriptorPool_;
+  const vk::DescriptorSet             descriptorSet_;
+  const vk::raii::PipelineLayout      pipelineLayout_;
+
+  const vk::raii::Pipeline gBufferPipeline_;
+  const vk::raii::Pipeline gBufferDebugPipeline_;
+  const vk::raii::Pipeline tonemappingPipeline_;
+
+  const vma::raii::Buffer cameraBuffer_;
+
   vk::raii::SwapchainKHR           swapchain_{nullptr};
   vk::Extent2D                     swapchainExtent_;
   std::vector<vk::Image>           swapchainImages_;
   std::vector<vk::raii::ImageView> swapchainImageViews_;
   std::vector<vk::raii::Semaphore> presentSemaphores_;
-  bool                             isSwapchainOutdated_ = false;
+  bool                             isSwapchainOutdated_{false};
+
+  vma::raii::Image    gBufferAlbedoImage_{nullptr};
+  vk::raii::ImageView gBufferAlbedoImageView_{nullptr};
+  vma::raii::Image    gBufferNormalImage_{nullptr};
+  vk::raii::ImageView gBufferNormalImageView_{nullptr};
+  vma::raii::Image    gBufferDepthImage_{nullptr};
+  vk::raii::ImageView gBufferDepthImageView_{nullptr};
+  vma::raii::Image    hdrTargetImage_{nullptr};
+  vk::raii::ImageView hdrTargetImageView_{nullptr};
+
+  Camera                   camera_{};
+  bool                     isGBufferDebugViewEnabled_{false};
+  Shader::GBufferDebugView gBufferDebugView_{Shader::GBufferDebugView::Albedo};
 
   void recreateSwapchain();
+  void recreateRenderTargets();
 };

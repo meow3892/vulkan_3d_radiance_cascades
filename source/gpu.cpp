@@ -3,6 +3,8 @@
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_video.h>
 #include <SDL3/SDL_vulkan.h>
+#include <vk_mem_alloc_raii.hpp>
+#include <vk_mem_alloc_structs.hpp>
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_core.h>
 #include <vulkan/vulkan_raii.hpp>
@@ -83,7 +85,12 @@ static vk::raii::Device createDevice(const vk::raii::PhysicalDevice &physicalDev
       .pQueuePriorities = &queuePriority,
   };
 
+  vk::PhysicalDeviceVulkan12Features vulkan12Features{
+      .scalarBlockLayout = true,
+  };
+
   const vk::PhysicalDeviceVulkan13Features vulkan13Features{
+      .pNext            = &vulkan12Features,
       .synchronization2 = true,
       .dynamicRendering = true,
   };
@@ -99,13 +106,24 @@ static vk::raii::Device createDevice(const vk::raii::PhysicalDevice &physicalDev
   return physicalDevice.createDevice(deviceCreateInfo);
 }
 
+static vma::raii::Allocator createAllocator(const vk::raii::Instance &instance, const vk::PhysicalDevice physicalDevice, const vk::raii::Device &device)
+{
+  const vma::AllocatorCreateInfo allocatorCreateInfo{
+      .physicalDevice   = physicalDevice,
+      .vulkanApiVersion = vk::ApiVersion13,
+  };
+
+  return vma::raii::createAllocator(instance, device, allocatorCreateInfo);
+}
+
 Gpu::Gpu(SDL_Window *const window)
     : instance_(createInstance(context_)),
       physicalDevice_(selectPhysicalDevice(instance_)),
       surface_(createSurface(instance_, window)),
       graphicsQueueIndex_(findGraphicsQueueIndex(*physicalDevice_, *surface_)),
       device_(createDevice(physicalDevice_, graphicsQueueIndex_)),
-      graphicsQueue_(device_.getQueue(graphicsQueueIndex_, 0))
+      graphicsQueue_(device_.getQueue(graphicsQueueIndex_, 0)),
+      allocator_(createAllocator(instance_, *physicalDevice_, device_))
 {
 }
 
@@ -118,3 +136,5 @@ uint32_t Gpu::getGraphicsQueueIndex() const { return graphicsQueueIndex_; }
 const vk::raii::Device &Gpu::getDevice() const { return device_; }
 
 vk::Queue Gpu::getGraphicsQueue() const { return *graphicsQueue_; }
+
+const vma::raii::Allocator &Gpu::getAllocator() const { return allocator_; }

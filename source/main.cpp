@@ -8,17 +8,26 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_keycode.h>
+#include <SDL3/SDL_mouse.h>
+#include <SDL3/SDL_scancode.h>
 #include <SDL3/SDL_video.h>
 #include <glm/ext/quaternion_float.hpp>
+#include <glm/ext/quaternion_trigonometric.hpp>
+#include <glm/ext/scalar_constants.hpp>
 #include <glm/ext/vector_float3.hpp>
+#include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
 #include <vulkan/vulkan.hpp>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -26,6 +35,10 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+
+static constexpr float CAMERA_MOVE_SPEED = 5.0f;
+static constexpr float MAX_PITCH         = glm::radians(89.0f);
+static constexpr float MOUSE_SENSITIVITY = glm::radians(0.022f);
 
 int main()
 {
@@ -77,6 +90,10 @@ int main()
         .isGBufferDebugViewEnabled = false,
         .gBufferDebugView          = Shader::GBufferDebugView::Albedo,
     };
+
+    float yaw = 0.0f, pitch = 0.0f;
+
+    auto previousTime = std::chrono::steady_clock::now();
 
     bool isRunning = true;
     while (isRunning)
@@ -132,6 +149,62 @@ int main()
         continue;
       }
 
+      const auto  time      = std::chrono::steady_clock::now();
+      const float deltaTime = std::chrono::duration<float>(time - previousTime).count();
+      previousTime          = time;
+
+      float                      mouseDeltaX = 0.0f, mouseDeltaY = 0.0f;
+      const SDL_MouseButtonFlags mouseButtons = SDL_GetRelativeMouseState(&mouseDeltaX, &mouseDeltaY);
+
+      const bool isCameraActive = mouseButtons & SDL_BUTTON_RMASK;
+      if (!SDL_SetWindowRelativeMouseMode(window.get(), isCameraActive))
+      {
+        throw std::runtime_error(std::string("SDL set window relative mouse mode failed: ") + SDL_GetError());
+      }
+
+      if (isCameraActive)
+      {
+        yaw   = std::remainder(yaw - mouseDeltaX * MOUSE_SENSITIVITY, 2.0f * glm::pi<float>());
+        pitch = std::clamp(pitch - mouseDeltaY * MOUSE_SENSITIVITY, -MAX_PITCH, MAX_PITCH);
+
+        const glm::vec3 forward(-std::sin(yaw), 0.0f, -std::cos(yaw));
+        const glm::vec3 right(std::cos(yaw), 0.0f, -std::sin(yaw));
+        const glm::vec3 up(0.0f, 1.0f, 0.0f);
+
+        const bool *const keyboardState = SDL_GetKeyboardState(nullptr);
+
+        glm::vec3 moveDirection(0.0f);
+        if (keyboardState[SDL_SCANCODE_W])
+        {
+          moveDirection += forward;
+        }
+        if (keyboardState[SDL_SCANCODE_S])
+        {
+          moveDirection -= forward;
+        }
+        if (keyboardState[SDL_SCANCODE_D])
+        {
+          moveDirection += right;
+        }
+        if (keyboardState[SDL_SCANCODE_A])
+        {
+          moveDirection -= right;
+        }
+        if (keyboardState[SDL_SCANCODE_SPACE])
+        {
+          moveDirection += up;
+        }
+        if (keyboardState[SDL_SCANCODE_LCTRL])
+        {
+          moveDirection -= up;
+        }
+
+        if (moveDirection != glm::vec3(0.0f))
+        {
+          drawInfo.camera.position += glm::normalize(moveDirection) * CAMERA_MOVE_SPEED * deltaTime;
+        }
+      }
+
       ImGui_ImplVulkan_NewFrame();
       ImGui_ImplSDL3_NewFrame();
       ImGui::NewFrame();
@@ -148,9 +221,14 @@ int main()
           drawInfo.gBufferDebugView = static_cast<Shader::GBufferDebugView>(gBufferDebugViewIndex);
         }
       }
+      ImGui::DragFloat3("Camera Position", &drawInfo.camera.position.x, 0.01f, 0.0f, 0.0f, "%.2f");
+      ImGui::SliderAngle("Camera Yaw", &yaw, -180.0f, 180.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+      ImGui::SliderAngle("Camera Pitch", &pitch, -glm::degrees(MAX_PITCH), glm::degrees(MAX_PITCH), "%.2f", ImGuiSliderFlags_AlwaysClamp);
       ImGui::End();
 
       ImGui::Render();
+
+      drawInfo.camera.rotation = glm::angleAxis(yaw, glm::vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(pitch, glm::vec3(1.0f, 0.0f, 0.0f));
 
       renderer.draw(drawInfo);
     }

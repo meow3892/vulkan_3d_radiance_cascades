@@ -261,6 +261,7 @@ int main()
       if (isGuiVisible)
       {
         ImGui::Begin("Debug");
+        ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(reinterpret_cast<const char *>(gltfPath.filename().u8string().c_str()));
         ImGui::SetItemTooltip("%s", reinterpret_cast<const char *>(gltfPath.u8string().c_str()));

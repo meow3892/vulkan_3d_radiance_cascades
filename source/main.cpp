@@ -4,6 +4,7 @@
 #include "renderer.hpp"
 #include "shader_shared.h"
 
+#include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_filesystem.h>
@@ -12,6 +13,7 @@
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_video.h>
 #include <glm/ext/quaternion_float.hpp>
 #include <glm/ext/quaternion_trigonometric.hpp>
@@ -39,6 +41,28 @@
 static constexpr float CAMERA_MOVE_SPEED = 5.0f;
 static constexpr float MAX_PITCH         = glm::radians(89.0f);
 static constexpr float MOUSE_SENSITIVITY = glm::radians(0.022f);
+
+static constexpr SDL_DialogFileFilter GLTF_FILE_FILTER{.name = "glTF", .pattern = "gltf"};
+
+static void SDLCALL gltfFileDialogCallback(void *const userdata, const char *const *const filelist, const int filter)
+{
+  if (!filelist)
+  {
+    std::cerr << "SDL show open file dialog failed: " << SDL_GetError() << '\n';
+    return;
+  }
+  // Empty file list means dialog was canceled
+  if (!*filelist)
+  {
+    return;
+  }
+
+  SDL_Event event{.user = SDL_UserEvent{.type = SDL_EVENT_USER, .data1 = SDL_strdup(*filelist)}};
+  if (!SDL_PushEvent(&event))
+  {
+    SDL_free(event.user.data1);
+  }
+}
 
 int main()
 {
@@ -70,8 +94,9 @@ int main()
     }
     const std::filesystem::path assetDirectory = std::filesystem::path(reinterpret_cast<const char8_t *>(basePath)) / "asset";
 
-    AssetManager assetManager(gpu);
-    assetManager.uploadGltf(assetDirectory / "Cornell Box" / "Cornell Box.gltf");
+    std::filesystem::path gltfPath = assetDirectory / "Cornell Box" / "Cornell Box.gltf";
+    AssetManager          assetManager(gpu);
+    assetManager.uploadGltf(gltfPath);
 
     // Declared before renderer so renderer destructor waits idle before ImGui_ImplVulkan_Shutdown destroys objects used by the last frame
     const ImGuiBackend imGuiBackend(window.get(), gpu, Renderer::SWAPCHAIN_UNORM_FORMAT);
@@ -110,6 +135,20 @@ int main()
         else if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)
         {
           renderer.onResize();
+        }
+        else if (event.type == SDL_EVENT_USER)
+        {
+          const std::unique_ptr<char, decltype(&SDL_free)> gltfPathCopy(static_cast<char *>(event.user.data1), SDL_free);
+          const std::filesystem::path                      selectedGltfPath(reinterpret_cast<const char8_t *>(gltfPathCopy.get()));
+          try
+          {
+            assetManager.uploadGltf(selectedGltfPath);
+            gltfPath = selectedGltfPath;
+          }
+          catch (const std::exception &exception)
+          {
+            std::cerr << exception.what() << '\n';
+          }
         }
         else if (event.type == SDL_EVENT_KEY_DOWN && !ImGui::GetIO().WantCaptureKeyboard)
         {
@@ -210,6 +249,14 @@ int main()
       ImGui::NewFrame();
 
       ImGui::Begin("Debug");
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(reinterpret_cast<const char *>(gltfPath.filename().u8string().c_str()));
+      ImGui::SetItemTooltip("%s", reinterpret_cast<const char *>(gltfPath.u8string().c_str()));
+      ImGui::SameLine();
+      if (ImGui::Button("Browse"))
+      {
+        SDL_ShowOpenFileDialog(gltfFileDialogCallback, nullptr, window.get(), &GLTF_FILE_FILTER, 1, nullptr, false);
+      }
       ImGui::Checkbox("Enable G-Buffer Debug View", &drawInfo.isGBufferDebugViewEnabled);
       if (drawInfo.isGBufferDebugViewEnabled)
       {

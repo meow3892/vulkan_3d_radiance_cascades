@@ -95,7 +95,7 @@ int main()
     }
     const std::filesystem::path assetDirectory = std::filesystem::path(reinterpret_cast<const char8_t *>(basePath)) / "asset";
 
-    std::filesystem::path gltfPath = assetDirectory / "Cornell Box" / "Cornell Box.gltf";
+    std::filesystem::path gltfPath = assetDirectory / "Stylized Little Japanese Town Street" / "Stylized Little Japanese Town Street.gltf";
     AssetManager          assetManager(gpu);
     assetManager.uploadGltf(gltfPath);
 
@@ -107,7 +107,7 @@ int main()
     DrawInfo drawInfo{
         .camera =
             Camera{
-                .position = glm::vec3(0.0f, 0.0f, 8.0f),
+                .position = glm::vec3(4.0f, 2.0f, -1.0f),
                 .rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
                 .fov      = glm::radians(60.0f),
                 .near     = 0.1f,
@@ -121,7 +121,7 @@ int main()
         .cascadeCount              = 4,
     };
 
-    float yaw = 0.0f, pitch = 0.0f;
+    float yaw = glm::radians(90.0f), pitch = glm::radians(-15.0f);
 
     auto previousTime = std::chrono::steady_clock::now();
 

@@ -123,6 +123,8 @@ int main()
 
     float yaw = glm::radians(90.0f), pitch = glm::radians(-15.0f);
 
+    bool isGuiVisible = true;
+
     auto previousTime = std::chrono::steady_clock::now();
 
     bool isRunning = true;
@@ -159,6 +161,9 @@ int main()
         {
           switch (event.key.key)
           {
+          case SDLK_F1:
+            isGuiVisible = !isGuiVisible;
+            break;
           case SDLK_1:
             drawInfo.isGBufferDebugViewEnabled = false;
             break;
@@ -253,70 +258,73 @@ int main()
       ImGui_ImplSDL3_NewFrame();
       ImGui::NewFrame();
 
-      ImGui::Begin("Debug");
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextUnformatted(reinterpret_cast<const char *>(gltfPath.filename().u8string().c_str()));
-      ImGui::SetItemTooltip("%s", reinterpret_cast<const char *>(gltfPath.u8string().c_str()));
-      ImGui::SameLine();
-      if (ImGui::Button("Browse"))
+      if (isGuiVisible)
       {
-        SDL_ShowOpenFileDialog(gltfFileDialogCallback, nullptr, window.get(), &GLTF_FILE_FILTER, 1, nullptr, false);
-      }
-      ImGui::Checkbox("Enable G-Buffer Debug View", &drawInfo.isGBufferDebugViewEnabled);
-      if (drawInfo.isGBufferDebugViewEnabled)
-      {
-        constexpr std::array gBufferDebugViewNames{"Albedo", "Normal", "Depth"};
-
-        int gBufferDebugViewIndex = static_cast<int>(drawInfo.gBufferDebugView);
-        if (ImGui::Combo("G-Buffer Debug View", &gBufferDebugViewIndex, gBufferDebugViewNames.data(), static_cast<int>(gBufferDebugViewNames.size())))
+        ImGui::Begin("Debug");
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(reinterpret_cast<const char *>(gltfPath.filename().u8string().c_str()));
+        ImGui::SetItemTooltip("%s", reinterpret_cast<const char *>(gltfPath.u8string().c_str()));
+        ImGui::SameLine();
+        if (ImGui::Button("Browse"))
         {
-          drawInfo.gBufferDebugView = static_cast<Shader::GBufferDebugView>(gBufferDebugViewIndex);
+          SDL_ShowOpenFileDialog(gltfFileDialogCallback, nullptr, window.get(), &GLTF_FILE_FILTER, 1, nullptr, false);
         }
+        ImGui::Checkbox("Enable G-Buffer Debug View", &drawInfo.isGBufferDebugViewEnabled);
+        if (drawInfo.isGBufferDebugViewEnabled)
+        {
+          constexpr std::array gBufferDebugViewNames{"Albedo", "Normal", "Depth"};
+
+          int gBufferDebugViewIndex = static_cast<int>(drawInfo.gBufferDebugView);
+          if (ImGui::Combo("G-Buffer Debug View", &gBufferDebugViewIndex, gBufferDebugViewNames.data(), static_cast<int>(gBufferDebugViewNames.size())))
+          {
+            drawInfo.gBufferDebugView = static_cast<Shader::GBufferDebugView>(gBufferDebugViewIndex);
+          }
+        }
+
+        ImGui::SeparatorText("Camera");
+        ImGui::DragFloat3("Camera Position", &drawInfo.camera.position.x, 0.01f, 0.0f, 0.0f, "%.2f");
+        ImGui::SliderAngle("Camera Yaw", &yaw, -180.0f, 180.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderAngle("Camera Pitch", &pitch, -glm::degrees(MAX_PITCH), glm::degrees(MAX_PITCH), "%.2f", ImGuiSliderFlags_AlwaysClamp);
+
+        ImGui::SeparatorText("Radiance Cascades");
+        ImGui::SliderFloat("Cascade 0 Spacing", &drawInfo.cascade0Spacing, 0.01f, 4.0f, "%.3f", ImGuiSliderFlags_Logarithmic);
+        ImGui::SliderFloat("Cascade 0 Interval Scale", &drawInfo.cascade0IntervalScale, 1.0f, 16.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+
+        constexpr uint32_t minCascadeCount = 1;
+        ImGui::SliderScalar("Cascade Count", ImGuiDataType_U32, &drawInfo.cascadeCount, &minCascadeCount, &Shader::MAX_CASCADE_COUNT);
+
+        constexpr uint32_t minCascade0SubdivisionCount = 0;
+        constexpr uint32_t maxCascade0SubdivisionCount = 3;
+
+        const uint32_t cascade0RayCount = 12u << (2 * drawInfo.cascade0SubdivisionCount);
+        ImGui::SliderScalar("Cascade 0 Ray Count",
+                            ImGuiDataType_U32,
+                            &drawInfo.cascade0SubdivisionCount,
+                            &minCascade0SubdivisionCount,
+                            &maxCascade0SubdivisionCount,
+                            std::to_string(cascade0RayCount).c_str());
+
+        const Shader::RadianceCascadesCounters &radianceCascadesCounters = renderer.getRadianceCascadesCounters();
+
+        uint32_t totalProbeCount = 0;
+        uint64_t rayCount        = 0;
+        uint64_t radianceCount   = 0;
+        for (uint32_t i = 0; i < drawInfo.cascadeCount; ++i)
+        {
+          ImGui::Text("Cascade %u Probe Count: %u", i, radianceCascadesCounters.probeCounts[i]);
+          totalProbeCount += radianceCascadesCounters.probeCounts[i];
+          rayCount += static_cast<uint64_t>(radianceCascadesCounters.probeCounts[i]) * (static_cast<uint64_t>(cascade0RayCount) << (2 * i));
+          radianceCount += static_cast<uint64_t>(radianceCascadesCounters.probeCounts[i]) * (static_cast<uint64_t>(cascade0RayCount) << (2 * (i == 0 ? 0 : i - 1)));
+        }
+        ImGui::Text("Total Probe Count: %u", totalProbeCount);
+        ImGui::Text("Hash Table Load: %.1f%%", 100.0 * static_cast<double>(totalProbeCount) / static_cast<double>(Shader::HASH_TABLE_CAPACITY));
+        ImGui::Text("Hash Table Overflow Count: %u", radianceCascadesCounters.hashTableOverflowCount);
+        ImGui::Text("Ray Count: %.2fM", static_cast<double>(rayCount) / 1000000.0);
+        ImGui::Text("Radiance Load: %.1f%%", 100.0 * static_cast<double>(radianceCount) / static_cast<double>(Shader::RADIANCE_CAPACITY));
+        ImGui::Text("Radiance Overflow Count: %llu",
+                    static_cast<unsigned long long>(radianceCount > Shader::RADIANCE_CAPACITY ? radianceCount - Shader::RADIANCE_CAPACITY : 0));
+        ImGui::End();
       }
-
-      ImGui::SeparatorText("Camera");
-      ImGui::DragFloat3("Camera Position", &drawInfo.camera.position.x, 0.01f, 0.0f, 0.0f, "%.2f");
-      ImGui::SliderAngle("Camera Yaw", &yaw, -180.0f, 180.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-      ImGui::SliderAngle("Camera Pitch", &pitch, -glm::degrees(MAX_PITCH), glm::degrees(MAX_PITCH), "%.2f", ImGuiSliderFlags_AlwaysClamp);
-
-      ImGui::SeparatorText("Radiance Cascades");
-      ImGui::SliderFloat("Cascade 0 Spacing", &drawInfo.cascade0Spacing, 0.01f, 4.0f, "%.3f", ImGuiSliderFlags_Logarithmic);
-      ImGui::SliderFloat("Cascade 0 Interval Scale", &drawInfo.cascade0IntervalScale, 1.0f, 16.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
-
-      constexpr uint32_t minCascadeCount = 1;
-      ImGui::SliderScalar("Cascade Count", ImGuiDataType_U32, &drawInfo.cascadeCount, &minCascadeCount, &Shader::MAX_CASCADE_COUNT);
-
-      constexpr uint32_t minCascade0SubdivisionCount = 0;
-      constexpr uint32_t maxCascade0SubdivisionCount = 3;
-
-      const uint32_t cascade0RayCount = 12u << (2 * drawInfo.cascade0SubdivisionCount);
-      ImGui::SliderScalar("Cascade 0 Ray Count",
-                          ImGuiDataType_U32,
-                          &drawInfo.cascade0SubdivisionCount,
-                          &minCascade0SubdivisionCount,
-                          &maxCascade0SubdivisionCount,
-                          std::to_string(cascade0RayCount).c_str());
-
-      const Shader::RadianceCascadesCounters &radianceCascadesCounters = renderer.getRadianceCascadesCounters();
-
-      uint32_t totalProbeCount = 0;
-      uint64_t rayCount        = 0;
-      uint64_t radianceCount   = 0;
-      for (uint32_t i = 0; i < drawInfo.cascadeCount; ++i)
-      {
-        ImGui::Text("Cascade %u Probe Count: %u", i, radianceCascadesCounters.probeCounts[i]);
-        totalProbeCount += radianceCascadesCounters.probeCounts[i];
-        rayCount += static_cast<uint64_t>(radianceCascadesCounters.probeCounts[i]) * (static_cast<uint64_t>(cascade0RayCount) << (2 * i));
-        radianceCount += static_cast<uint64_t>(radianceCascadesCounters.probeCounts[i]) * (static_cast<uint64_t>(cascade0RayCount) << (2 * (i == 0 ? 0 : i - 1)));
-      }
-      ImGui::Text("Total Probe Count: %u", totalProbeCount);
-      ImGui::Text("Hash Table Load: %.1f%%", 100.0 * static_cast<double>(totalProbeCount) / static_cast<double>(Shader::HASH_TABLE_CAPACITY));
-      ImGui::Text("Hash Table Overflow Count: %u", radianceCascadesCounters.hashTableOverflowCount);
-      ImGui::Text("Ray Count: %.2fM", static_cast<double>(rayCount) / 1000000.0);
-      ImGui::Text("Radiance Load: %.1f%%", 100.0 * static_cast<double>(radianceCount) / static_cast<double>(Shader::RADIANCE_CAPACITY));
-      ImGui::Text("Radiance Overflow Count: %llu",
-                  static_cast<unsigned long long>(radianceCount > Shader::RADIANCE_CAPACITY ? radianceCount - Shader::RADIANCE_CAPACITY : 0));
-      ImGui::End();
 
       ImGui::Render();
 

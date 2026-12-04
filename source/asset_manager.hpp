@@ -29,6 +29,7 @@ public:
   vk::Buffer                 getPositionBuffer() const;
   vk::Buffer                 getNormalBuffer() const;
   std::span<const Primitive> getPrimitives() const;
+  vk::DeviceAddress          getBlasAddress() const;
 
   void uploadGltf(const std::filesystem::path &path);
 
@@ -44,4 +45,8 @@ private:
   vma::raii::Buffer      materialBuffer_{nullptr};
   vma::raii::Buffer      primitiveBuffer_{nullptr};
   std::vector<Primitive> primitives_;
+
+  vma::raii::Buffer                  blasBuffer_{nullptr};
+  vk::raii::AccelerationStructureKHR blas_{nullptr};
+  vk::DeviceAddress                  blasAddress_{};
 };

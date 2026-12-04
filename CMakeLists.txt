@@ -134,6 +134,7 @@ set(
   SHADERS
   g_buffer
   g_buffer_debug
+  radiance_cascades
   tonemapping
 )
 

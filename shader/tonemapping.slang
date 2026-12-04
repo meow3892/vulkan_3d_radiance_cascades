@@ -1,4 +1,4 @@
-#include "parameter_blocks.slang"
+#include "pipeline_layout.slang"
 #include "tonemapping_pbr_neutral.slang"
 
 [shader("vertex")]

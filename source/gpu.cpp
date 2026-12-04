@@ -3,6 +3,7 @@
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_video.h>
 #include <SDL3/SDL_vulkan.h>
+#include <vk_mem_alloc_enums.hpp>
 #include <vk_mem_alloc_raii.hpp>
 #include <vk_mem_alloc_structs.hpp>
 #include <vulkan/vulkan.hpp>
@@ -52,6 +53,12 @@ static vk::raii::PhysicalDevice selectPhysicalDevice(const vk::raii::Instance &i
   throw std::runtime_error("No discrete GPU supports Vulkan 1.3");
 }
 
+static uint32_t queryMinAccelerationStructureScratchOffsetAlignment(const vk::PhysicalDevice physicalDevice)
+{
+  const auto properties = physicalDevice.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceAccelerationStructurePropertiesKHR>();
+  return properties.get<vk::PhysicalDeviceAccelerationStructurePropertiesKHR>().minAccelerationStructureScratchOffsetAlignment;
+}
+
 static vk::raii::SurfaceKHR createSurface(const vk::raii::Instance &instance, SDL_Window *const window)
 {
   VkSurfaceKHR surface;
@@ -86,8 +93,30 @@ static vk::raii::Device createDevice(const vk::raii::PhysicalDevice &physicalDev
       .pQueuePriorities = &queuePriority,
   };
 
+  vk::PhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures{
+      .rayQuery = true,
+  };
+
+  vk::PhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructureFeatures{
+      .pNext                 = &rayQueryFeatures,
+      .accelerationStructure = true,
+  };
+
+  vk::PhysicalDeviceVulkan11Features vulkan11Features{
+      .pNext                              = &accelerationStructureFeatures,
+      .storageBuffer16BitAccess           = true,
+      .uniformAndStorageBuffer16BitAccess = true,
+  };
+
   vk::PhysicalDeviceVulkan12Features vulkan12Features{
-      .scalarBlockLayout = true,
+      .pNext                             = &vulkan11Features,
+      .storageBuffer8BitAccess           = true,
+      .uniformAndStorageBuffer8BitAccess = true,
+      .shaderBufferInt64Atomics          = true,
+      .shaderFloat16                     = true,
+      .shaderInt8                        = true,
+      .scalarBlockLayout                 = true,
+      .bufferDeviceAddress               = true,
   };
 
   const vk::PhysicalDeviceVulkan13Features vulkan13Features{
@@ -96,7 +125,16 @@ static vk::raii::Device createDevice(const vk::raii::PhysicalDevice &physicalDev
       .dynamicRendering = true,
   };
 
-  const std::array<const char *, 2> extensions{vk::KHRSwapchainExtensionName, vk::KHRSwapchainMutableFormatExtensionName};
+  const vk::PhysicalDeviceFeatures features{
+      .fragmentStoresAndAtomics = true,
+      .shaderInt64              = true,
+  };
+
+  const std::array<const char *, 5> extensions{vk::KHRAccelerationStructureExtensionName,
+                                               vk::KHRDeferredHostOperationsExtensionName,
+                                               vk::KHRRayQueryExtensionName,
+                                               vk::KHRSwapchainExtensionName,
+                                               vk::KHRSwapchainMutableFormatExtensionName};
 
   const vk::DeviceCreateInfo deviceCreateInfo{
       .pNext                   = &vulkan13Features,
@@ -104,6 +142,7 @@ static vk::raii::Device createDevice(const vk::raii::PhysicalDevice &physicalDev
       .pQueueCreateInfos       = &deviceQueueCreateInfo,
       .enabledExtensionCount   = static_cast<uint32_t>(extensions.size()),
       .ppEnabledExtensionNames = extensions.data(),
+      .pEnabledFeatures        = &features,
   };
 
   return physicalDevice.createDevice(deviceCreateInfo);
@@ -112,6 +151,7 @@ static vk::raii::Device createDevice(const vk::raii::PhysicalDevice &physicalDev
 static vma::raii::Allocator createAllocator(const vk::raii::Instance &instance, const vk::PhysicalDevice physicalDevice, const vk::raii::Device &device)
 {
   const vma::AllocatorCreateInfo allocatorCreateInfo{
+      .flags            = vma::AllocatorCreateFlagBits::eBufferDeviceAddress,
       .physicalDevice   = physicalDevice,
       .vulkanApiVersion = vk::ApiVersion13,
   };
@@ -122,6 +162,7 @@ static vma::raii::Allocator createAllocator(const vk::raii::Instance &instance, 
 Gpu::Gpu(SDL_Window *const window)
     : instance_(createInstance(context_)),
       physicalDevice_(selectPhysicalDevice(instance_)),
+      minAccelerationStructureScratchOffsetAlignment_(queryMinAccelerationStructureScratchOffsetAlignment(*physicalDevice_)),
       surface_(createSurface(instance_, window)),
       graphicsQueueIndex_(findGraphicsQueueIndex(*physicalDevice_, *surface_)),
       device_(createDevice(physicalDevice_, graphicsQueueIndex_)),
@@ -133,6 +174,8 @@ Gpu::Gpu(SDL_Window *const window)
 vk::Instance Gpu::getInstance() const { return *instance_; }
 
 vk::PhysicalDevice Gpu::getPhysicalDevice() const { return *physicalDevice_; }
+
+uint32_t Gpu::getMinAccelerationStructureScratchOffsetAlignment() const { return minAccelerationStructureScratchOffsetAlignment_; }
 
 vk::SurfaceKHR Gpu::getSurface() const { return *surface_; }
 

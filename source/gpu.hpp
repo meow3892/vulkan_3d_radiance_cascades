@@ -14,6 +14,7 @@ public:
 
   vk::Instance                getInstance() const;
   vk::PhysicalDevice          getPhysicalDevice() const;
+  uint32_t                    getMinAccelerationStructureScratchOffsetAlignment() const;
   vk::SurfaceKHR              getSurface() const;
   uint32_t                    getGraphicsQueueIndex() const;
   const vk::raii::Device     &getDevice() const;
@@ -24,6 +25,7 @@ private:
   const vk::raii::Context        context_;
   const vk::raii::Instance       instance_;
   const vk::raii::PhysicalDevice physicalDevice_;
+  const uint32_t                 minAccelerationStructureScratchOffsetAlignment_;
   const vk::raii::SurfaceKHR     surface_;
   const uint32_t                 graphicsQueueIndex_;
   const vk::raii::Device         device_;

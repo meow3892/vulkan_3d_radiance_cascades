@@ -30,6 +30,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -114,6 +115,10 @@ int main()
             },
         .isGBufferDebugViewEnabled = false,
         .gBufferDebugView          = Shader::GBufferDebugView::Albedo,
+        .cascade0Spacing           = 0.5f,
+        .cascade0IntervalScale     = 2.0f,
+        .cascade0SubdivisionCount  = 1,
+        .cascadeCount              = 4,
     };
 
     float yaw = 0.0f, pitch = 0.0f;
@@ -268,9 +273,49 @@ int main()
           drawInfo.gBufferDebugView = static_cast<Shader::GBufferDebugView>(gBufferDebugViewIndex);
         }
       }
+
+      ImGui::SeparatorText("Camera");
       ImGui::DragFloat3("Camera Position", &drawInfo.camera.position.x, 0.01f, 0.0f, 0.0f, "%.2f");
       ImGui::SliderAngle("Camera Yaw", &yaw, -180.0f, 180.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
       ImGui::SliderAngle("Camera Pitch", &pitch, -glm::degrees(MAX_PITCH), glm::degrees(MAX_PITCH), "%.2f", ImGuiSliderFlags_AlwaysClamp);
+
+      ImGui::SeparatorText("Radiance Cascades");
+      ImGui::SliderFloat("Cascade 0 Spacing", &drawInfo.cascade0Spacing, 0.01f, 4.0f, "%.3f", ImGuiSliderFlags_Logarithmic);
+      ImGui::SliderFloat("Cascade 0 Interval Scale", &drawInfo.cascade0IntervalScale, 1.0f, 16.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+
+      constexpr uint32_t minCascadeCount = 1;
+      ImGui::SliderScalar("Cascade Count", ImGuiDataType_U32, &drawInfo.cascadeCount, &minCascadeCount, &Shader::MAX_CASCADE_COUNT);
+
+      constexpr uint32_t minCascade0SubdivisionCount = 0;
+      constexpr uint32_t maxCascade0SubdivisionCount = 3;
+
+      const uint32_t cascade0RayCount = 12u << (2 * drawInfo.cascade0SubdivisionCount);
+      ImGui::SliderScalar("Cascade 0 Ray Count",
+                          ImGuiDataType_U32,
+                          &drawInfo.cascade0SubdivisionCount,
+                          &minCascade0SubdivisionCount,
+                          &maxCascade0SubdivisionCount,
+                          std::to_string(cascade0RayCount).c_str());
+
+      const Shader::RadianceCascadesCounters &radianceCascadesCounters = renderer.getRadianceCascadesCounters();
+
+      uint32_t totalProbeCount = 0;
+      uint64_t rayCount        = 0;
+      uint64_t radianceCount   = 0;
+      for (uint32_t i = 0; i < drawInfo.cascadeCount; ++i)
+      {
+        ImGui::Text("Cascade %u Probe Count: %u", i, radianceCascadesCounters.probeCounts[i]);
+        totalProbeCount += radianceCascadesCounters.probeCounts[i];
+        rayCount += static_cast<uint64_t>(radianceCascadesCounters.probeCounts[i]) * (static_cast<uint64_t>(cascade0RayCount) << (2 * i));
+        radianceCount += static_cast<uint64_t>(radianceCascadesCounters.probeCounts[i]) * (static_cast<uint64_t>(cascade0RayCount) << (2 * (i == 0 ? 0 : i - 1)));
+      }
+      ImGui::Text("Total Probe Count: %u", totalProbeCount);
+      ImGui::Text("Hash Table Load: %.1f%%", 100.0 * static_cast<double>(totalProbeCount) / static_cast<double>(Shader::HASH_TABLE_CAPACITY));
+      ImGui::Text("Hash Table Overflow Count: %u", radianceCascadesCounters.hashTableOverflowCount);
+      ImGui::Text("Ray Count: %.2fM", static_cast<double>(rayCount) / 1000000.0);
+      ImGui::Text("Radiance Load: %.1f%%", 100.0 * static_cast<double>(radianceCount) / static_cast<double>(Shader::RADIANCE_CAPACITY));
+      ImGui::Text("Radiance Overflow Count: %llu",
+                  static_cast<unsigned long long>(radianceCount > Shader::RADIANCE_CAPACITY ? radianceCount - Shader::RADIANCE_CAPACITY : 0));
       ImGui::End();
 
       ImGui::Render();

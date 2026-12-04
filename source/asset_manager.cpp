@@ -47,13 +47,13 @@ static vk::raii::DescriptorSetLayout createDescriptorSetLayout(const vk::raii::D
           .binding         = 0,
           .descriptorType  = vk::DescriptorType::eStorageBuffer,
           .descriptorCount = 1,
-          .stageFlags      = vk::ShaderStageFlagBits::eFragment,
+          .stageFlags      = vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eCompute,
       },
       vk::DescriptorSetLayoutBinding{
           .binding         = 1,
           .descriptorType  = vk::DescriptorType::eStorageBuffer,
           .descriptorCount = 1,
-          .stageFlags      = vk::ShaderStageFlagBits::eFragment,
+          .stageFlags      = vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eCompute,
       },
   };
 
@@ -114,6 +114,8 @@ vk::Buffer AssetManager::getNormalBuffer() const { return *normalBuffer_; }
 
 std::span<const AssetManager::Primitive> AssetManager::getPrimitives() const { return primitives_; }
 
+vk::DeviceAddress AssetManager::getBlasAddress() const { return blasAddress_; }
+
 void AssetManager::uploadGltf(const std::filesystem::path &path)
 {
   fastgltf::Parser parser(fastgltf::Extensions::KHR_materials_emissive_strength);
@@ -170,11 +172,13 @@ void AssetManager::uploadGltf(const std::filesystem::path &path)
 
   const vk::BufferCreateInfo indexBufferCreateInfo{
       .size  = indexSize,
-      .usage = vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eTransferDst,
+      .usage = vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eShaderDeviceAddress |
+               vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR,
   };
   const vk::BufferCreateInfo positionBufferCreateInfo{
       .size  = positionSize,
-      .usage = vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eTransferDst,
+      .usage = vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eShaderDeviceAddress |
+               vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR,
   };
   const vk::BufferCreateInfo normalBufferCreateInfo{
       .size  = normalSize,
@@ -194,6 +198,9 @@ void AssetManager::uploadGltf(const std::filesystem::path &path)
   vma::raii::Buffer      materialBuffer  = allocator.createBuffer(materialBufferCreateInfo, deviceAllocationCreateInfo);
   vma::raii::Buffer      primitiveBuffer = allocator.createBuffer(primitiveBufferCreateInfo, deviceAllocationCreateInfo);
   std::vector<Primitive> primitives;
+
+  const vk::DeviceAddress indexBufferAddress    = device.getBufferAddress(vk::BufferDeviceAddressInfo{.buffer = *indexBuffer});
+  const vk::DeviceAddress positionBufferAddress = device.getBufferAddress(vk::BufferDeviceAddressInfo{.buffer = *positionBuffer});
 
   const vma::AllocationCreateInfo stagingAllocationCreateInfo{
       .flags = vma::AllocationCreateFlagBits::eHostAccessSequentialWrite | vma::AllocationCreateFlagBits::eMapped,
@@ -232,6 +239,10 @@ void AssetManager::uploadGltf(const std::filesystem::path &path)
   auto *const materialStagingMemory  = static_cast<Shader::Material *>(materialStagingBuffer.getAllocation().getInfo().pMappedData);
   auto *const primitiveStagingMemory = static_cast<Shader::Primitive *>(primitiveStagingBuffer.getAllocation().getInfo().pMappedData);
 
+  std::vector<vk::AccelerationStructureGeometryKHR>       blasGeometries;
+  std::vector<vk::AccelerationStructureBuildRangeInfoKHR> blasBuildRangeInfos;
+  std::vector<uint32_t>                                   blasMaxPrimitiveCounts;
+
   uint32_t firstIndex   = 0;
   int32_t  vertexOffset = 0;
   for (size_t i = 0; i < assetMesh.primitives.size(); ++i)
@@ -255,6 +266,26 @@ void AssetManager::uploadGltf(const std::filesystem::path &path)
         .vertexOffset = vertexOffset,
     });
 
+    const vk::AccelerationStructureGeometryTrianglesDataKHR blasTriangles{
+        .vertexFormat = vk::Format::eR32G32B32Sfloat,
+        .vertexData   = positionBufferAddress,
+        .vertexStride = sizeof(glm::vec3),
+        .maxVertex    = static_cast<uint32_t>(positionAccessor.count - 1),
+        .indexType    = vk::IndexType::eUint32,
+        .indexData    = indexBufferAddress,
+    };
+    blasGeometries.push_back(vk::AccelerationStructureGeometryKHR{
+        .geometryType = vk::GeometryTypeKHR::eTriangles,
+        .geometry     = blasTriangles,
+        .flags        = vk::GeometryFlagBitsKHR::eOpaque,
+    });
+    blasBuildRangeInfos.push_back(vk::AccelerationStructureBuildRangeInfoKHR{
+        .primitiveCount  = static_cast<uint32_t>(indexAccessor.count / 3),
+        .primitiveOffset = static_cast<uint32_t>(sizeof(uint32_t) * firstIndex),
+        .firstVertex     = static_cast<uint32_t>(vertexOffset),
+    });
+    blasMaxPrimitiveCounts.push_back(static_cast<uint32_t>(indexAccessor.count / 3));
+
     firstIndex += static_cast<uint32_t>(indexAccessor.count);
     vertexOffset += static_cast<int32_t>(positionAccessor.count);
   }
@@ -273,6 +304,42 @@ void AssetManager::uploadGltf(const std::filesystem::path &path)
   normalStagingBuffer.getAllocation().flush(0, vk::WholeSize);
   materialStagingBuffer.getAllocation().flush(0, vk::WholeSize);
   primitiveStagingBuffer.getAllocation().flush(0, vk::WholeSize);
+
+  vk::AccelerationStructureBuildGeometryInfoKHR blasBuildGeometryInfo{
+      .type          = vk::AccelerationStructureTypeKHR::eBottomLevel,
+      .flags         = vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace,
+      .mode          = vk::BuildAccelerationStructureModeKHR::eBuild,
+      .geometryCount = static_cast<uint32_t>(blasGeometries.size()),
+      .pGeometries   = blasGeometries.data(),
+  };
+  const vk::AccelerationStructureBuildSizesInfoKHR blasBuildSizes = device.getAccelerationStructureBuildSizesKHR(vk::AccelerationStructureBuildTypeKHR::eDevice,
+                                                                                                                 blasBuildGeometryInfo,
+                                                                                                                 blasMaxPrimitiveCounts);
+
+  const vk::BufferCreateInfo blasBufferCreateInfo{
+      .size  = blasBuildSizes.accelerationStructureSize,
+      .usage = vk::BufferUsageFlagBits::eAccelerationStructureStorageKHR | vk::BufferUsageFlagBits::eShaderDeviceAddress,
+  };
+  vma::raii::Buffer blasBuffer = allocator.createBuffer(blasBufferCreateInfo, deviceAllocationCreateInfo);
+
+  const vk::AccelerationStructureCreateInfoKHR blasCreateInfo{
+      .buffer = *blasBuffer,
+      .size   = blasBuildSizes.accelerationStructureSize,
+      .type   = vk::AccelerationStructureTypeKHR::eBottomLevel,
+  };
+  vk::raii::AccelerationStructureKHR blas        = device.createAccelerationStructureKHR(blasCreateInfo);
+  const vk::DeviceAddress            blasAddress = device.getAccelerationStructureAddressKHR(vk::AccelerationStructureDeviceAddressInfoKHR{.accelerationStructure = *blas});
+
+  const vk::BufferCreateInfo blasScratchBufferCreateInfo{
+      .size  = blasBuildSizes.buildScratchSize,
+      .usage = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress,
+  };
+  const vma::raii::Buffer blasScratchBuffer = allocator.createBufferWithAlignment(blasScratchBufferCreateInfo,
+                                                                                  deviceAllocationCreateInfo,
+                                                                                  gpu_.getMinAccelerationStructureScratchOffsetAlignment());
+
+  blasBuildGeometryInfo.dstAccelerationStructure = *blas;
+  blasBuildGeometryInfo.scratchData              = device.getBufferAddress(vk::BufferDeviceAddressInfo{.buffer = *blasScratchBuffer});
 
   const vk::CommandPoolCreateInfo commandPoolCreateInfo{
       .flags            = vk::CommandPoolCreateFlagBits::eTransient,
@@ -301,14 +368,29 @@ void AssetManager::uploadGltf(const std::filesystem::path &path)
   const vk::MemoryBarrier2 memoryBarrier{
       .srcStageMask  = vk::PipelineStageFlagBits2::eCopy,
       .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
-      .dstStageMask  = vk::PipelineStageFlagBits2::eIndexInput | vk::PipelineStageFlagBits2::eVertexAttributeInput | vk::PipelineStageFlagBits2::eFragmentShader,
-      .dstAccessMask = vk::AccessFlagBits2::eIndexRead | vk::AccessFlagBits2::eVertexAttributeRead | vk::AccessFlagBits2::eShaderStorageRead,
+      .dstStageMask  = vk::PipelineStageFlagBits2::eIndexInput | vk::PipelineStageFlagBits2::eVertexAttributeInput | vk::PipelineStageFlagBits2::eFragmentShader |
+                       vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
+      .dstAccessMask = vk::AccessFlagBits2::eIndexRead | vk::AccessFlagBits2::eVertexAttributeRead | vk::AccessFlagBits2::eShaderRead,
   };
   const vk::DependencyInfo dependencyInfo{
       .memoryBarrierCount = 1,
       .pMemoryBarriers    = &memoryBarrier,
   };
   commandBuffer.pipelineBarrier2(dependencyInfo);
+
+  commandBuffer.buildAccelerationStructuresKHR(blasBuildGeometryInfo, blasBuildRangeInfos.data());
+
+  const vk::MemoryBarrier2 blasBarrier{
+      .srcStageMask  = vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
+      .srcAccessMask = vk::AccessFlagBits2::eAccelerationStructureWriteKHR,
+      .dstStageMask  = vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR | vk::PipelineStageFlagBits2::eComputeShader,
+      .dstAccessMask = vk::AccessFlagBits2::eAccelerationStructureReadKHR,
+  };
+  const vk::DependencyInfo blasDependencyInfo{
+      .memoryBarrierCount = 1,
+      .pMemoryBarriers    = &blasBarrier,
+  };
+  commandBuffer.pipelineBarrier2(blasDependencyInfo);
 
   commandBuffer.end();
 
@@ -330,6 +412,9 @@ void AssetManager::uploadGltf(const std::filesystem::path &path)
   materialBuffer_  = std::move(materialBuffer);
   primitiveBuffer_ = std::move(primitiveBuffer);
   primitives_      = std::move(primitives);
+  blas_            = std::move(blas);
+  blasBuffer_      = std::move(blasBuffer);
+  blasAddress_     = blasAddress;
 
   const vk::DescriptorBufferInfo materialBufferInfo{
       .buffer = *materialBuffer_,
